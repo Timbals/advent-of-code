@@ -1,0 +1,6 @@
+[package]
+name = "aoc_2026"
+edition = "2024"
+
+[dependencies]
+itertools = "0.15.0"
