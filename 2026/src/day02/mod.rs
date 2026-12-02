@@ -2,25 +2,21 @@ use std::iter::once;
 
 use itertools::Itertools;
 
-fn char_to_index(c: char) -> isize {
+fn waypoint_index(c: char) -> usize {
     match c {
-        'r' => 0,
         'o' => 1,
         'y' => 2,
         'g' => 3,
         'b' => 4,
         'v' => 5,
+        'r' => 6,
         _ => unreachable!(),
     }
 }
 
 fn distance(a: char, b: char) -> usize {
-    if a == b {
-        6
-    } else {
-        let (a, b) = (char_to_index(a), char_to_index(b));
-        (b - a).rem_euclid(6) as usize
-    }
+    let (a, b) = (waypoint_index(a), waypoint_index(b));
+    if b > a { b - a } else { (b + 6) - a }
 }
 
 pub fn solve_first(input: &str) -> usize {
@@ -28,17 +24,12 @@ pub fn solve_first(input: &str) -> usize {
 }
 
 pub fn solve_second(input: &str) -> usize {
-    let mut counts = input.trim().chars().counts();
-
     let mut result = 0;
     let mut current = 'r';
-    while !counts.is_empty() {
-        let next = *counts.keys().max_by_key(|&&b| distance(current, b)).unwrap();
-        result += distance(current, next);
-        *counts.get_mut(&next).unwrap() -= 1;
-        if counts[&next] == 0 {
-            counts.remove(&next);
-        }
+    for (next, count) in
+        input.trim().chars().counts().into_iter().sorted_by_key(|(c, _)| waypoint_index(*c)).rev()
+    {
+        result += distance(current, next) + 6 * (count - 1);
         current = next;
     }
     result
