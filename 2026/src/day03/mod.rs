@@ -1,29 +1,21 @@
-use itertools::Itertools;
 use std::cmp::min;
 
-pub fn solve_first(input: &str) -> usize {
+fn parse(input: &str) -> (usize, Vec<Vec<bool>>) {
     let grid = input
         .trim()
         .lines()
-        .map(|line| {
-            line.chars()
-                .map(|c| match c {
-                    '#' => true,
-                    '.' => false,
-                    _ => unreachable!(),
-                })
-                .collect::<Vec<_>>()
-        })
+        .map(|line| line.chars().map(|c| c == '#').collect::<Vec<_>>())
         .collect::<Vec<_>>();
+    (grid.len(), grid)
+}
 
-    let height = grid.len();
-    let width = grid[0].len();
+pub fn solve_first(input: &str) -> usize {
+    let (size, grid) = parse(input);
 
     let mut count = 0;
-    for x in 0..width {
-        for y in 0..height {
-            let max_size = min(width - x, height - y);
-            for size in 1..max_size {
+    for x in 0..size {
+        for y in 0..size {
+            for size in 1..min(size - x, size - y) {
                 if grid[y][x] && grid[y][x + size] && grid[y + size][x] && grid[y + size][x + size]
                 {
                     count += 1;
@@ -35,46 +27,18 @@ pub fn solve_first(input: &str) -> usize {
 }
 
 pub fn solve_second(input: &str) -> usize {
-    let grid = input
-        .trim()
-        .lines()
-        .map(|line| {
-            line.chars()
-                .map(|c| match c {
-                    '#' => true,
-                    '.' => false,
-                    _ => unreachable!(),
-                })
-                .collect::<Vec<_>>()
-        })
-        .collect::<Vec<_>>();
-
-    let height = grid.len();
-    let width = grid[0].len();
+    let (size, grid) = parse(input);
 
     let mut count = 0;
-    for x in 0..width {
-        for y in 0..height {
-            let max_dy = height - y;
-            let max_dx = width - x;
-            for dy in 0..max_dy {
-                for dx in 1..max_dx {
-                    if dx == 0 && dy == 0 {
-                        continue;
-                    }
-                    let y1 = (x + dx).checked_sub(dy);
-                    let y2 = x.checked_sub(dy);
-
-                    let (Some(y1), Some(y2)) = (y1, y2) else {
-                        continue;
-                    };
-
+    for x in 0..size {
+        for y in 0..size {
+            for dx in 1..min(size - x, size - y) {
+                for dy in 0..min(size - y, min(x + 1, size - y - dx)) {
                     if grid[y][x]
                         && grid[y + dy][x + dx]
-                        && grid.get(y + dy + dx).and_then(|row| row.get(x + dx - dy)) == Some(&true)
-                        && grid.get(y + dx).and_then(|row| row.get(x - dy)) == Some(&true)
+                        && grid[y + dy + dx][x + dx - dy]
+                        && grid[y + dx][x - dy]
                     {
-                        // println!("{x} {y} {dx} {dy}");
                         count += 1;
                     }
                 }
@@ -86,14 +50,16 @@ pub fn solve_second(input: &str) -> usize {
 
 #[test]
 pub fn sample() {
+    use itertools::zip_eq;
+
     for (input, result) in
-        include_str!("sample.txt").split("\r\n\r\n").zip_eq([1, 1, 1, 1, 2, 2, 2, 2, 5, 30])
+        zip_eq(include_str!("sample1.txt").split('-'), [1, 1, 1, 1, 2, 2, 2, 2, 5, 30])
     {
         assert_eq!(result, solve_first(input));
     }
 
     for (input, result) in
-        include_str!("sample2.txt").split("\r\n\r\n").zip_eq([1, 1, 1, 1, 6, 6, 5, 196])
+        zip_eq(include_str!("sample2.txt").split('-'), [1, 1, 1, 1, 6, 6, 5, 196])
     {
         assert_eq!(result, solve_second(input));
     }
