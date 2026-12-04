@@ -1,56 +1,18 @@
-use std::{
-    collections::HashSet,
-    iter::{repeat_n, zip},
-};
-
-use itertools::Itertools;
-
 pub fn solve_first(input: &str) -> usize {
-    input
-        .lines()
-        .map(|barcode| {
-            let mut chars = barcode.chars().collect::<HashSet<_>>();
-            chars.remove(&'?');
-
-            if chars.len() <= 1 {
-                return 1;
-            }
-
-            let mut count = 2;
-            loop {
-                'candidates: for candidate in
-                    repeat_n(chars.iter(), count).multi_cartesian_product()
-                {
-                    for (&a, b) in zip(candidate.into_iter().cycle(), barcode.chars()) {
-                        if a != b && b != '?' {
-                            continue 'candidates;
-                        }
-                    }
-                    return count;
-                }
-                count += 1;
-            }
-        })
-        .sum()
+    input.lines().map(|barcode| solve_second(barcode)).sum()
 }
 
 pub fn solve_second(input: &str) -> usize {
     let barcode = input.replace(&['\n', '\r'], "");
 
-    'outer: for count in 1..barcode.len() {
+    'outer: for count in 1..=barcode.len() {
         let mut instructions = vec![None; count];
-        for (i, c) in barcode.chars().enumerate() {
-            if c == '?' {
-                continue;
-            }
-
-            let i = i % count;
-            if let Some(other) = instructions[i]
-                && other != c
-            {
+        for (i, c) in barcode.chars().enumerate().filter(|(_, c)| *c != '?') {
+            let instruction = &mut instructions[i % count];
+            if instruction.is_some() && *instruction != Some(c) {
                 continue 'outer;
             }
-            instructions[i] = Some(c);
+            *instruction = Some(c);
         }
         return count;
     }
