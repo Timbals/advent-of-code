@@ -5,20 +5,20 @@ enum Button {
     Append(usize),
     Multiply(usize),
     Divide(usize),
-    Replace(String, String),
+    Replace(usize, usize),
     Oct,
     Backspace,
 }
 
 impl Button {
     fn parse(input: &str) -> Self {
-        let input = input.trim_matches(&['[', ']']);
+        let input = input.strip_circumfix('[', ']').unwrap();
         if input == "bksp" {
             Self::Backspace
         } else if input == "oct" {
             Self::Oct
         } else if let Some((from, to)) = input.split_once("->") {
-            Self::Replace(from.to_owned(), to.to_owned())
+            Self::Replace(from.parse().unwrap(), to.parse().unwrap())
         } else if let Some(number) = input.strip_prefix('/') {
             Self::Divide(number.parse().unwrap())
         } else if let Some(number) = input.strip_prefix('*') {
@@ -26,17 +26,46 @@ impl Button {
         } else if let Ok(number) = input.parse() {
             Self::Append(number)
         } else {
-            unreachable!("invalid button: [{input:?}]")
+            unreachable!("invalid button: [{input}]")
         }
     }
 
-    fn apply(state: usize, button: &Self) -> usize {
+    fn apply(mut state: usize, button: &Self) -> usize {
         match button {
             Button::Append(number) => state * 10 + number,
             Button::Multiply(number) => state * number,
             Button::Divide(number) => state / number,
-            Button::Replace(from, to) => state.to_string().replace(from, to).parse().unwrap(),
-            Button::Oct => format!("{state:o}").parse().unwrap(),
+            &Button::Replace(from, to) => {
+                let mut power = 10_usize.pow(state.checked_ilog10().unwrap_or(0));
+                let mut out = 0;
+                while power != 0 {
+                    let mut digit = state / power;
+                    state %= power;
+
+                    if digit == from {
+                        digit = to;
+                    }
+                    out += digit * power;
+
+                    power /= 10;
+                }
+                out
+            }
+            Button::Oct => {
+                let digits_octal = state.checked_ilog(8).unwrap_or(0);
+                let mut power = 8_usize.pow(digits_octal);
+                let mut power_decimal = 10_usize.pow(digits_octal);
+                let mut out = 0;
+                while power != 0 {
+                    let digit = state / power;
+                    state %= power;
+                    power /= 8;
+
+                    out += digit * power_decimal;
+                    power_decimal /= 10;
+                }
+                out
+            }
             Button::Backspace => state / 10,
         }
     }
