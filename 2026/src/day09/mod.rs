@@ -1,25 +1,12 @@
 use itertools::Itertools;
 use std::{
-    collections::{HashSet, VecDeque},
+    mem::replace,
     ops::{BitAnd, BitAndAssign, BitOr, Not},
-    sync::Mutex,
-    time::{Duration, Instant},
 };
-
-pub static LAST_STATE: Mutex<State> =
-    Mutex::new(State { last_update: None, grid: Vec::new(), visited: None, best_visited: None });
-
-#[derive(Clone)]
-pub struct State {
-    pub last_update: Option<Instant>,
-    pub grid: Vec<Vec<Option<Trace>>>,
-    pub visited: Option<HashSet<(usize, usize)>>,
-    pub best_visited: Option<HashSet<(usize, usize)>>,
-}
 
 #[derive(Copy, Clone, Debug, PartialEq)]
 #[repr(u8)]
-pub enum Trace {
+enum Trace {
     Obstruction = 1,
     Vertical = 2,
     Horizontal = 4,
@@ -31,7 +18,7 @@ pub enum Trace {
 
 // never contains `Trace::Obstruction`
 #[derive(Copy, Clone, Debug)]
-pub struct TraceSet(u8);
+struct TraceSet(u8);
 
 impl From<Trace> for TraceSet {
     fn from(value: Trace) -> Self {
@@ -174,114 +161,31 @@ impl Trace {
 }
 
 // wave function collapse
-fn collapse_bits(x: usize, y: usize, value: Trace, solution: &mut Vec<Vec<TraceSet>>) {
+fn collapse(x: usize, y: usize, value: Trace, solution: &mut [Vec<TraceSet>]) {
     solution[y][x] = TraceSet::from(value);
 
     if let Some(neighbor) = solution[y].get_mut(x.wrapping_sub(1)) {
-        *neighbor = *neighbor & value.valid_left();
+        *neighbor &= value.valid_left();
     }
     if let Some(neighbor) = solution[y].get_mut(x + 1) {
-        *neighbor = *neighbor & value.valid_right();
+        *neighbor &= value.valid_right();
     }
     if let Some(neighbor) = solution.get_mut(y.wrapping_sub(1)).map(|row| &mut row[x]) {
-        *neighbor = *neighbor & value.valid_up();
+        *neighbor &= value.valid_up();
     }
     if let Some(neighbor) = solution.get_mut(y + 1).map(|row| &mut row[x]) {
-        *neighbor = *neighbor & value.valid_down();
+        *neighbor &= value.valid_down();
     }
 }
 
-// wave function collapse
-fn collapse(x: usize, y: usize, value: char, solution: &mut Vec<Vec<HashSet<char>>>) {
-    solution[y][x] = HashSet::from([value]);
-
-    if (value == '#' || value == '|' || value == 'F' || value == 'L')
-        && let Some(neighbor) = solution[y].get_mut(x.wrapping_sub(1))
-    {
-        neighbor.remove(&'-');
-        neighbor.remove(&'F');
-        neighbor.remove(&'L');
-    }
-    if (value == '#' || value == '|' || value == '7' || value == 'J')
-        && let Some(neighbor) = solution[y].get_mut(x + 1)
-    {
-        neighbor.remove(&'-');
-        neighbor.remove(&'7');
-        neighbor.remove(&'J');
-    }
-    if (value == '#' || value == '-' || value == 'F' || value == '7')
-        && let Some(neighbor) = solution.get_mut(y.wrapping_sub(1)).map(|row| &mut row[x])
-    {
-        neighbor.remove(&'|');
-        neighbor.remove(&'F');
-        neighbor.remove(&'7');
-    }
-    if (value == '#' || value == '-' || value == 'L' || value == 'J')
-        && let Some(neighbor) = solution.get_mut(y + 1).map(|row| &mut row[x])
-    {
-        neighbor.remove(&'|');
-        neighbor.remove(&'L');
-        neighbor.remove(&'J');
-    }
-
-    if (value == '-' || value == 'F' || value == 'L')
-        && let Some(neighbor) = solution[y].get_mut(x + 1)
-    {
-        neighbor.remove(&'|');
-        neighbor.remove(&'F');
-        neighbor.remove(&'L');
-    }
-    if (value == '-' || value == '7' || value == 'J')
-        && let Some(neighbor) = solution[y].get_mut(x.wrapping_sub(1))
-    {
-        neighbor.remove(&'|');
-        neighbor.remove(&'7');
-        neighbor.remove(&'J');
-    }
-    if (value == '|' || value == 'F' || value == '7')
-        && let Some(neighbor) = solution.get_mut(y + 1).map(|row| &mut row[x])
-    {
-        neighbor.remove(&'-');
-        neighbor.remove(&'F');
-        neighbor.remove(&'7');
-    }
-    if (value == '|' || value == 'L' || value == 'J')
-        && let Some(neighbor) = solution.get_mut(y.wrapping_sub(1)).map(|row| &mut row[x])
-    {
-        neighbor.remove(&'-');
-        neighbor.remove(&'L');
-        neighbor.remove(&'J');
-    }
-}
-
-pub fn solve_first_bits(input: &str) -> usize {
-    let mut grid = input
-        .lines()
-        .map(|line| line.chars().map(Trace::from_char).collect::<Vec<_>>())
-        .collect::<Vec<_>>();
-    // wave function collapse
+fn solve_to_fixed_point(
+    grid: &mut [Vec<Option<Trace>>],
+    solution: &mut [Vec<TraceSet>],
+) -> Vec<(usize, usize)> {
     let height = grid.len();
     let width = grid[0].len();
-
-    let mut solution = vec![vec![ALL; width]; height];
-    for x in 0..width {
-        solution[0][x] &= !UP;
-        solution[height - 1][x] &= !DOWN;
-    }
-    for y in 0..height {
-        solution[y][0] &= !LEFT;
-        solution[y][width - 1] &= !RIGHT;
-    }
-
-    for (y, row) in grid.iter().enumerate() {
-        for (x, value) in row.iter().copied().enumerate() {
-            if let Some(value) = value {
-                collapse_bits(x, y, value, &mut solution);
-            }
-        }
-    }
-
     let mut fixed_point = false;
+    let mut changed = Vec::new();
     while !fixed_point {
         fixed_point = true;
         for y in 0..height {
@@ -290,160 +194,137 @@ pub fn solve_first_bits(input: &str) -> usize {
                     fixed_point = false;
                     let value = Trace::from_index(solution[y][x].0.lowest_one().unwrap());
                     grid[y][x] = Some(value);
-                    collapse_bits(x, y, value, &mut solution);
+                    changed.push((x, y));
+                    collapse(x, y, value, solution);
                 }
             }
         }
     }
-
-    let mut result = 0;
-    for y in 0..height {
-        for x in 0..width {
-            let time = match grid[y][x] {
-                Some(Trace::Vertical) => 2,
-                Some(Trace::Horizontal) => 3,
-                Some(Trace::CornerTopLeft) => 5,
-                Some(Trace::CornerTopRight) => 7,
-                Some(Trace::CornerBottomLeft) => 11,
-                Some(Trace::CornerBottomRight) => 13,
-                _ => 0,
-            };
-            result += time * (1 + y + x * 1000);
-        }
-    }
-
-    result
+    changed
 }
 
-pub fn solve_second_bits(input: &str) -> usize {
+fn calculate_time(grid: &[Vec<Option<Trace>>]) -> usize {
+    grid.iter()
+        .enumerate()
+        .flat_map(|(y, row)| {
+            row.iter().enumerate().map(move |(x, value)| {
+                (1 + y + x * 1000)
+                    * match value {
+                        Some(Trace::Vertical) => 2,
+                        Some(Trace::Horizontal) => 3,
+                        Some(Trace::CornerTopLeft) => 5,
+                        Some(Trace::CornerTopRight) => 7,
+                        Some(Trace::CornerBottomLeft) => 11,
+                        Some(Trace::CornerBottomRight) => 13,
+                        _ => 0,
+                    }
+            })
+        })
+        .sum::<usize>()
+}
+
+fn step(x: usize, y: usize, value: Trace, visited: &mut Vec<Vec<bool>>) -> Option<(usize, usize)> {
+    if (RIGHT & value.into()).0 != 0 && !replace(&mut visited[y][x + 1], true) {
+        Some((x + 1, y))
+    } else if (LEFT & value.into()).0 != 0 && !replace(&mut visited[y][x - 1], true) {
+        Some((x - 1, y))
+    } else if (DOWN & value.into()).0 != 0 && !replace(&mut visited[y + 1][x], true) {
+        Some((x, y + 1))
+    } else if (UP & value.into()).0 != 0 && !replace(&mut visited[y - 1][x], true) {
+        Some((x, y - 1))
+    } else {
+        None
+    }
+}
+
+pub fn solve(input: &str, part2: bool) -> usize {
     let mut grid = input
         .lines()
         .map(|line| line.chars().map(Trace::from_char).collect::<Vec<_>>())
         .collect::<Vec<_>>();
-    // wave function collapse
     let height = grid.len();
     let width = grid[0].len();
 
-    let mut solution = vec![vec![ALL; width]; height];
+    let mut sets = vec![vec![ALL; width]; height];
     for x in 0..width {
-        solution[0][x] &= !UP;
-        solution[height - 1][x] &= !DOWN;
+        sets[0][x] &= !UP;
+        sets[height - 1][x] &= !DOWN;
     }
-    for y in 0..height {
-        solution[y][0] &= !LEFT;
-        solution[y][width - 1] &= !RIGHT;
+    for row in &mut sets {
+        row[0] &= !LEFT;
+        row[width - 1] &= !RIGHT;
     }
 
     for (y, row) in grid.iter().enumerate() {
         for (x, value) in row.iter().copied().enumerate() {
             if let Some(value) = value {
-                collapse_bits(x, y, value, &mut solution);
+                collapse(x, y, value, &mut sets);
             }
         }
     }
 
-    fn solve_to_fixed_point(grid: &mut Vec<Vec<Option<Trace>>>, solution: &mut Vec<Vec<TraceSet>>) {
-        let height = grid.len();
-        let width = grid[0].len();
-        let mut fixed_point = false;
-        while !fixed_point {
-            fixed_point = true;
-            for y in 0..height {
-                for x in 0..width {
-                    if grid[y][x].is_none() && solution[y][x].0.count_ones() == 1 {
-                        fixed_point = false;
-                        let value = Trace::from_index(solution[y][x].0.lowest_one().unwrap());
-                        grid[y][x] = Some(value);
-                        collapse_bits(x, y, value, solution);
-                    }
-                }
-            }
-        }
+    solve_to_fixed_point(&mut grid, &mut sets);
+
+    if !part2 {
+        return calculate_time(&grid);
     }
-    solve_to_fixed_point(&mut grid, &mut solution);
 
     fn find_incorrect_loop(
-        grid: &Vec<Vec<Option<Trace>>>,
-        mut visited: HashSet<(usize, usize)>,
-    ) -> usize {
-        let height = grid.len();
-        let width = grid[0].len();
-
-        let start_candidates = Itertools::cartesian_product(0..height, 0..width)
-            .filter(|&(y, x)| grid[y][x] != Some(Trace::Obstruction) && grid[y][x].is_some());
-
-        for (start_y, start_x) in start_candidates {
-            if !visited.insert((start_x, start_y)) {
+        grid: &[Vec<Option<Trace>>],
+        start_candidates: Vec<(usize, usize)>,
+        mut visited: Vec<Vec<bool>>,
+    ) -> Option<usize> {
+        for (start_x, start_y) in start_candidates.into_iter() {
+            if replace(&mut visited[start_y][start_x], true) {
                 continue;
             }
             let (mut x, mut y) = (start_x, start_y);
             let mut count = 1;
             while let Some(value) = grid[y][x] {
-                assert!(value != Trace::Obstruction);
-                if (RIGHT & value.into()).0 != 0 && visited.insert((x + 1, y)) {
-                    (x, y) = (x + 1, y);
+                if let Some((nx, ny)) = step(x, y, value, &mut visited) {
+                    (x, y) = (nx, ny);
                     count += 1;
                     continue;
                 }
-                if (LEFT & value.into()).0 != 0 && visited.insert((x - 1, y)) {
-                    (x, y) = (x - 1, y);
-                    count += 1;
-                    continue;
-                }
-                if (DOWN & value.into()).0 != 0 && visited.insert((x, y + 1)) {
-                    (x, y) = (x, y + 1);
-                    count += 1;
-                    continue;
-                }
-                if (UP & value.into()).0 != 0 && visited.insert((x, y - 1)) {
+                if (UP & value.into()).0 != 0 && !replace(&mut visited[y - 1][x], true) {
                     (x, y) = (x, y - 1);
                     count += 1;
                     continue;
                 }
                 if count != 2 && (RIGHT & value.into()).0 != 0 && (x + 1, y) == (start_x, start_y) {
-                    return count;
+                    return Some(count);
                 }
                 if count != 2 && (LEFT & value.into()).0 != 0 && (x - 1, y) == (start_x, start_y) {
-                    return count;
+                    return Some(count);
                 }
                 if count != 2 && (DOWN & value.into()).0 != 0 && (x, y + 1) == (start_x, start_y) {
-                    return count;
+                    return Some(count);
                 }
                 if count != 2 && (UP & value.into()).0 != 0 && (x, y - 1) == (start_x, start_y) {
-                    return count;
+                    return Some(count);
                 }
                 break;
             }
         }
 
-        0
+        None
     }
 
-    fn find_loop2(
+    fn find_loop(
         grid: Vec<Vec<Option<Trace>>>,
-        solution: Vec<Vec<TraceSet>>,
+        sets: Vec<Vec<TraceSet>>,
         target_count: usize,
         (mut x, mut y): (usize, usize),
-        mut visited: HashSet<(usize, usize)>,
+        mut visited: Vec<Vec<bool>>,
     ) -> Option<Vec<Vec<Option<Trace>>>> {
         while let Some(value) = grid[y][x] {
-            if (RIGHT & value.into()).0 != 0 && visited.insert((x + 1, y)) {
-                (x, y) = (x + 1, y);
+            if let Some((nx, ny)) = step(x, y, value, &mut visited) {
+                (x, y) = (nx, ny);
                 continue;
             }
-            if (LEFT & value.into()).0 != 0 && visited.insert((x - 1, y)) {
-                (x, y) = (x - 1, y);
-                continue;
-            }
-            if (DOWN & value.into()).0 != 0 && visited.insert((x, y + 1)) {
-                (x, y) = (x, y + 1);
-                continue;
-            }
-            if (UP & value.into()).0 != 0 && visited.insert((x, y - 1)) {
-                (x, y) = (x, y - 1);
-                continue;
-            }
-            if visited.len() == target_count {
+            if visited.into_iter().flat_map(|row| row.into_iter()).filter(|&x| x).count()
+                == target_count
+            {
                 return Some(grid);
             } else {
                 // loop that isn't a full loop
@@ -451,464 +332,82 @@ pub fn solve_second_bits(input: &str) -> usize {
             }
         }
 
-        {
-            let mut state = LAST_STATE.lock().unwrap();
-            if state.last_update.is_none()
-                || state
-                    .last_update
-                    .map(|last_update| last_update.elapsed() > Duration::from_millis(100))
-                    .unwrap_or(false)
-            {
-                let best_visited = if let Some(old) = state.best_visited.as_ref() {
-                    if old.len() > visited.len() { old.clone() } else { visited.clone() }
-                } else {
-                    visited.clone()
-                };
-                *state = State {
-                    last_update: Some(Instant::now()),
-                    grid: grid.clone(),
-                    visited: Some(visited.clone()),
-                    best_visited: Some(best_visited),
-                };
-            }
-        }
-
-        let mut possible_values = solution[y][x];
+        let mut possible_values = sets[y][x];
         while let Some(possible_value) = possible_values.0.highest_one() {
             possible_values.0 &= !(1 << possible_value);
             let possible_value = Trace::from_index(possible_value);
             let mut grid = grid.clone();
-            let mut solution = solution.clone();
+            let mut solution = sets.clone();
             let visited = visited.clone();
             grid[y][x] = Some(possible_value);
-            collapse_bits(x, y, possible_value, &mut solution);
-            solve_to_fixed_point(&mut grid, &mut solution);
+            collapse(x, y, possible_value, &mut solution);
+            let start_candidates = solve_to_fixed_point(&mut grid, &mut solution);
 
             // detect if there is any loop that isn't the final loop
-            let loop_size = find_incorrect_loop(&grid, visited.clone());
-            if loop_size != 0 && loop_size != target_count {
+            if let Some(loop_size) = find_incorrect_loop(&grid, start_candidates, visited.clone())
+                && loop_size != target_count
+            {
                 continue;
             }
 
-            if let Some(grid_loop) = find_loop2(grid, solution, target_count, (x, y), visited) {
+            if let Some(grid_loop) = find_loop(grid, solution, target_count, (x, y), visited) {
                 return Some(grid_loop);
             }
         }
 
         None
     }
-    fn find_loop2_breadth(
-        grid: Vec<Vec<Option<Trace>>>,
-        solution: Vec<Vec<TraceSet>>,
-        target_count: usize,
-        (x, y): (usize, usize),
-        visited: HashSet<(usize, usize)>,
-    ) -> Option<Vec<Vec<Option<Trace>>>> {
-        let mut queue = Vec::new();
-        queue.push((grid, solution, x, y, visited));
-
-        // TODO use heap
-        'outer: while let Some(i) =
-            queue.iter().position_max_by_key(|(_, _, _, _, visited)| visited.len())
-        {
-            let (grid, solution, mut x, mut y, mut visited) = queue.swap_remove(0);
-            while let Some(value) = grid[y][x] {
-                if (RIGHT & value.into()).0 != 0 && visited.insert((x + 1, y)) {
-                    (x, y) = (x + 1, y);
-                    continue;
-                }
-                if (LEFT & value.into()).0 != 0 && visited.insert((x - 1, y)) {
-                    (x, y) = (x - 1, y);
-                    continue;
-                }
-                if (DOWN & value.into()).0 != 0 && visited.insert((x, y + 1)) {
-                    (x, y) = (x, y + 1);
-                    continue;
-                }
-                if (UP & value.into()).0 != 0 && visited.insert((x, y - 1)) {
-                    (x, y) = (x, y - 1);
-                    continue;
-                }
-                if visited.len() == target_count {
-                    return Some(grid);
-                } else {
-                    // loop that isn't a full loop
-                    continue 'outer;
-                }
-            }
-
-            {
-                let mut state = LAST_STATE.lock().unwrap();
-                if state.last_update.is_none()
-                    || state
-                        .last_update
-                        .map(|last_update| last_update.elapsed() > Duration::from_millis(100))
-                        .unwrap_or(false)
-                {
-                    let best_visited = if let Some(old) = state.best_visited.as_ref() {
-                        if old.len() > visited.len() { old.clone() } else { visited.clone() }
-                    } else {
-                        visited.clone()
-                    };
-                    *state = State {
-                        last_update: Some(Instant::now()),
-                        grid: grid.clone(),
-                        visited: Some(visited.clone()),
-                        best_visited: Some(best_visited),
-                    };
-                }
-            }
-
-            let mut possible_values = solution[y][x];
-            while let Some(possible_value) = possible_values.0.highest_one() {
-                possible_values.0 &= !(1 << possible_value);
-                let possible_value = Trace::from_index(possible_value);
-                let mut grid = grid.clone();
-                let mut solution = solution.clone();
-                let visited = visited.clone();
-                grid[y][x] = Some(possible_value);
-                collapse_bits(x, y, possible_value, &mut solution);
-                solve_to_fixed_point(&mut grid, &mut solution);
-
-                queue.push((grid, solution, x, y, visited));
-            }
-        }
-
-        None
-    }
     let (start_y, start_x) = Itertools::cartesian_product(0..height, 0..width)
-        .find(|&(y, x)| grid[y][x] != Some(Trace::Obstruction) && grid[y][x] != None)
+        .find(|&(y, x)| grid[y][x] != Some(Trace::Obstruction) && grid[y][x].is_some())
         .unwrap();
     let target_count = Itertools::cartesian_product(0..height, 0..width)
         .filter(|&(y, x)| grid[y][x] != Some(Trace::Obstruction))
         .count();
 
-    for _ in 0..4 {
-        let mut removed = 0;
-        for y in 0..height {
-            eprintln!("{y}");
-            for x in 0..width {
-                let mut possible_values = solution[y][x];
-                while let Some(possible_value) = possible_values.0.highest_one() {
-                    possible_values.0 &= !(1 << possible_value);
-                    let possible_value = Trace::from_index(possible_value);
-                    let mut grid = grid.clone();
-                    let mut solution_clone = solution.clone();
-                    grid[y][x] = Some(possible_value);
-                    collapse_bits(x, y, possible_value, &mut solution_clone);
-                    solve_to_fixed_point(&mut grid, &mut solution_clone);
-
-                    // detect if there is any loop that isn't the final loop
-                    let loop_size = find_incorrect_loop(&grid, HashSet::new());
-                    if loop_size != 0 && loop_size != target_count {
-                        solution[y][x].0 &= !(possible_value as u8);
-                        removed += 1;
-                    }
-                }
-            }
-        }
-        solve_to_fixed_point(&mut grid, &mut solution);
-        eprintln!("removed: {removed}");
-    }
-
-    let grid = find_loop2(
-        grid,
-        solution,
-        target_count,
-        (start_x, start_y),
-        HashSet::from([(start_x, start_y)]),
-    )
-    .unwrap();
-
-    let mut result = 0;
     for y in 0..height {
         for x in 0..width {
-            let time = match grid[y][x] {
-                Some(Trace::Vertical) => 2,
-                Some(Trace::Horizontal) => 3,
-                Some(Trace::CornerTopLeft) => 5,
-                Some(Trace::CornerTopRight) => 7,
-                Some(Trace::CornerBottomLeft) => 11,
-                Some(Trace::CornerBottomRight) => 13,
-                _ => 0,
-            };
-            result += time * (1 + y + x * 1000);
-        }
-    }
-
-    result
-}
-
-pub fn solve_first(input: &str) -> usize {
-    let mut grid = input.lines().map(|line| line.chars().collect::<Vec<_>>()).collect::<Vec<_>>();
-    // wave function collapse
-    let height = grid.len();
-    let width = grid[0].len();
-
-    let default = HashSet::from(['|', '-', 'F', '7', 'L', 'J']);
-    let mut solution = vec![vec![default; width]; height];
-    for x in 0..width {
-        solution[0][x].remove(&'|');
-        solution[0][x].remove(&'L');
-        solution[0][x].remove(&'J');
-        solution[height - 1][x].remove(&'|');
-        solution[height - 1][x].remove(&'F');
-        solution[height - 1][x].remove(&'7');
-    }
-    for y in 0..height {
-        solution[y][0].remove(&'-');
-        solution[y][0].remove(&'7');
-        solution[y][0].remove(&'J');
-        solution[y][width - 1].remove(&'-');
-        solution[y][width - 1].remove(&'F');
-        solution[y][width - 1].remove(&'L');
-    }
-
-    for (y, row) in grid.iter().enumerate() {
-        for (x, value) in row.iter().copied().enumerate() {
-            if value != '.' {
-                collapse(x, y, value, &mut solution);
-            }
-        }
-    }
-
-    let mut fixed_point = false;
-    while !fixed_point {
-        fixed_point = true;
-        for y in 0..height {
-            for x in 0..width {
-                if grid[y][x] == '.'
-                    && let Ok(&value) = solution[y][x].iter().exactly_one()
-                {
-                    fixed_point = false;
-                    grid[y][x] = value;
-                    collapse(x, y, value, &mut solution);
-                }
-            }
-        }
-    }
-
-    let mut result = 0;
-    for y in 0..height {
-        for x in 0..width {
-            let time = match grid[y][x] {
-                '|' => 2,
-                '-' => 3,
-                'F' => 5,
-                '7' => 7,
-                'L' => 11,
-                'J' => 13,
-                _ => 0,
-            };
-            result += time * (1 + y + x * 1000);
-        }
-    }
-
-    result
-}
-
-pub fn solve_second(input: &str) -> usize {
-    let mut grid = input.lines().map(|line| line.chars().collect::<Vec<_>>()).collect::<Vec<_>>();
-    let height = grid.len();
-    let width = grid[0].len();
-
-    let default = HashSet::from(['|', '-', 'F', '7', 'L', 'J']);
-    let mut solution = vec![vec![default; width]; height];
-    for x in 0..width {
-        solution[0][x].remove(&'|');
-        solution[0][x].remove(&'L');
-        solution[0][x].remove(&'J');
-        solution[height - 1][x].remove(&'|');
-        solution[height - 1][x].remove(&'F');
-        solution[height - 1][x].remove(&'7');
-    }
-    for y in 0..height {
-        solution[y][0].remove(&'-');
-        solution[y][0].remove(&'7');
-        solution[y][0].remove(&'J');
-        solution[y][width - 1].remove(&'-');
-        solution[y][width - 1].remove(&'F');
-        solution[y][width - 1].remove(&'L');
-    }
-
-    for (y, row) in grid.iter().enumerate() {
-        for (x, value) in row.iter().copied().enumerate() {
-            if value != '.' {
-                collapse(x, y, value, &mut solution);
-            }
-        }
-    }
-
-    fn solve_to_fixed_point(grid: &mut Vec<Vec<char>>, solution: &mut Vec<Vec<HashSet<char>>>) {
-        let height = grid.len();
-        let width = grid[0].len();
-        let mut fixed_point = false;
-        while !fixed_point {
-            fixed_point = true;
-            for y in 0..height {
-                for x in 0..width {
-                    if grid[y][x] == '.'
-                        && let Ok(&value) = solution[y][x].iter().exactly_one()
-                    {
-                        fixed_point = false;
-                        grid[y][x] = value;
-                        collapse(x, y, value, solution);
-                    }
-                }
-            }
-        }
-    }
-
-    solve_to_fixed_point(&mut grid, &mut solution);
-
-    fn find_loop(
-        grid: Vec<Vec<char>>,
-        solution: Vec<Vec<HashSet<char>>>,
-    ) -> Option<Vec<Vec<char>>> {
-        let height = grid.len();
-        let width = grid[0].len();
-        if let Some((y, x)) =
-            Itertools::cartesian_product(0..height, 0..width).find(|&(y, x)| grid[y][x] == '.')
-        {
-            for possible_value in solution[y][x].clone() {
+            let mut possible_values = sets[y][x];
+            while let Some(possible_value) = possible_values.0.highest_one() {
+                possible_values.0 &= !(1 << possible_value);
+                let possible_value = Trace::from_index(possible_value);
                 let mut grid = grid.clone();
-                let mut solution = solution.clone();
-                grid[y][x] = possible_value;
-                collapse(x, y, possible_value, &mut solution);
-                solve_to_fixed_point(&mut grid, &mut solution);
-                if let Some(grid_loop) = find_loop(grid, solution) {
-                    return Some(grid_loop);
+                let mut solution_clone = sets.clone();
+                grid[y][x] = Some(possible_value);
+                collapse(x, y, possible_value, &mut solution_clone);
+                let start_candidates = solve_to_fixed_point(&mut grid, &mut solution_clone);
+
+                // detect if there is any loop that isn't the final loop
+                if let Some(loop_size) =
+                    find_incorrect_loop(&grid, start_candidates, vec![vec![false; width]; height])
+                    && loop_size != target_count
+                {
+                    sets[y][x].0 &= !(possible_value as u8);
                 }
             }
-            None
-        } else {
-            let target_count = Itertools::cartesian_product(0..height, 0..width)
-                .filter(|&(y, x)| grid[y][x] != '#')
-                .count();
-            let (start_y, start_x) = Itertools::cartesian_product(0..height, 0..width)
-                .find(|&(y, x)| grid[y][x] != '#')
-                .unwrap();
-            let mut next = Some((start_x, start_y));
-            let mut visited = HashSet::from([(start_x, start_y)]);
-            while let Some((x, y)) = next.take() {
-                let value = grid[y][x];
-                if (value == '-' || value == 'F' || value == 'L') && visited.insert((x + 1, y)) {
-                    next = Some((x + 1, y));
-                    continue;
-                }
-                if (value == '-' || value == '7' || value == 'J') && visited.insert((x - 1, y)) {
-                    next = Some((x - 1, y));
-                    continue;
-                }
-                if (value == '|' || value == 'F' || value == '7') && visited.insert((x, y + 1)) {
-                    next = Some((x, y + 1));
-                    continue;
-                }
-                if (value == '|' || value == 'L' || value == 'J') && visited.insert((x, y - 1)) {
-                    next = Some((x, y - 1));
-                    continue;
-                }
-            }
-            if visited.len() == target_count { Some(grid) } else { None }
         }
     }
-    // let grid = find_loop(grid, solution).unwrap();
+    solve_to_fixed_point(&mut grid, &mut sets);
 
-    fn find_loop2(
-        grid: Vec<Vec<char>>,
-        solution: Vec<Vec<HashSet<char>>>,
-        target_count: usize,
-        (mut x, mut y): (usize, usize),
-        mut visited: HashSet<(usize, usize)>,
-    ) -> Option<Vec<Vec<char>>> {
-        while grid[y][x] != '.' {
-            let value = grid[y][x];
-            if (value == '-' || value == 'F' || value == 'L') && visited.insert((x + 1, y)) {
-                (x, y) = (x + 1, y);
-                continue;
-            }
-            if (value == '-' || value == '7' || value == 'J') && visited.insert((x - 1, y)) {
-                (x, y) = (x - 1, y);
-                continue;
-            }
-            if (value == '|' || value == 'F' || value == '7') && visited.insert((x, y + 1)) {
-                (x, y) = (x, y + 1);
-                continue;
-            }
-            if (value == '|' || value == 'L' || value == 'J') && visited.insert((x, y - 1)) {
-                (x, y) = (x, y - 1);
-                continue;
-            }
-            if visited.len() == target_count {
-                return Some(grid);
-            } else {
-                // loop that isn't a full loop
-                return None;
-            }
-        }
+    let mut visited = vec![vec![false; width]; height];
+    visited[start_y][start_x] = true;
 
-        for possible_value in solution[y][x].clone() {
-            let mut grid = grid.clone();
-            let mut solution = solution.clone();
-            let visited = visited.clone();
-            grid[y][x] = possible_value;
-            collapse(x, y, possible_value, &mut solution);
-            solve_to_fixed_point(&mut grid, &mut solution);
-            if let Some(grid_loop) = find_loop2(grid, solution, target_count, (x, y), visited) {
-                return Some(grid_loop);
-            }
-        }
+    let grid = find_loop(grid, sets, target_count, (start_x, start_y), visited).unwrap();
 
-        None
-    }
-    let (start_y, start_x) = Itertools::cartesian_product(0..height, 0..width)
-        .find(|&(y, x)| grid[y][x] != '#' && grid[y][x] != '.')
-        .unwrap();
-    let target_count = Itertools::cartesian_product(0..height, 0..width)
-        .filter(|&(y, x)| grid[y][x] != '#')
-        .count();
-    let grid = find_loop2(
-        grid,
-        solution,
-        target_count,
-        (start_x, start_y),
-        HashSet::from([(start_x, start_y)]),
-    )
-    .unwrap();
-
-    eprintln!("{grid:?}");
-
-    let mut result = 0;
-    for y in 0..height {
-        for x in 0..width {
-            let time = match grid[y][x] {
-                '|' => 2,
-                '-' => 3,
-                'F' => 5,
-                '7' => 7,
-                'L' => 11,
-                'J' => 13,
-                _ => 0,
-            };
-            result += time * (1 + y + x * 1000);
-        }
-    }
-
-    result
+    calculate_time(&grid)
 }
 
 #[test]
 pub fn sample() {
-    assert_eq!(290521, solve_first_bits(include_str!("sample1.txt")));
-    assert_eq!(50104, solve_first_bits(include_str!("sample2.txt")));
-    assert_eq!(1853455, solve_first_bits(include_str!("sample3.txt")));
-    assert_eq!(662985, solve_second_bits(include_str!("sample1.txt")));
-    assert_eq!(2663193, solve_second_bits(include_str!("sample3.txt")));
+    assert_eq!(290521, solve(include_str!("sample1.txt"), false));
+    assert_eq!(50104, solve(include_str!("sample2.txt"), false));
+    assert_eq!(1853455, solve(include_str!("sample3.txt"), false));
+    assert_eq!(662985, solve(include_str!("sample1.txt"), true));
+    assert_eq!(2663193, solve(include_str!("sample3.txt"), true));
 }
 
 #[test]
 pub fn input() {
     let input = include_str!("input.txt");
-    assert_eq!(8055099007, solve_first_bits(input));
-    assert_eq!(8729634752, solve_second_bits(input));
+    assert_eq!(8055099007, solve(input, false));
+    assert_eq!(8729634752, solve(input, true));
 }
