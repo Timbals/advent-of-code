@@ -1,37 +1,33 @@
-use std::collections::{HashSet, VecDeque};
+use std::{
+    cmp::Reverse,
+    collections::{BinaryHeap, HashSet, VecDeque},
+};
+
+fn positions(grid: &Vec<Vec<u8>>, needle: u8) -> impl Iterator<Item = (usize, usize)> {
+    grid.iter().enumerate().flat_map(move |(y, row)| {
+        row.iter().enumerate().filter(move |(_, v)| **v == needle).map(move |(x, _)| (x, y))
+    })
+}
 
 pub fn solve_first(input: &str) -> usize {
     input
-        .split("\r\n\r\n")
+        .replace('\r', "")
+        .split("\n\n")
         .map(|region| {
             let grid =
                 region.lines().map(|line| line.bytes().collect::<Vec<_>>()).collect::<Vec<_>>();
 
-            let start_positions = grid
-                .iter()
-                .enumerate()
-                .flat_map(|(y, row)| {
-                    row.iter().enumerate().filter(|(_, v)| **v == b'@').map(move |(x, _)| (x, y))
-                })
-                .collect::<Vec<_>>();
-
-            start_positions
-                .into_iter()
+            positions(&grid, b'@')
                 .map(|(x, y)| {
-                    let mut visited = HashSet::new();
-                    visited.insert((x, y));
-                    let mut queue = VecDeque::new();
-                    queue.push_back((x, y, 0));
+                    let mut visited = HashSet::from([(x, y)]);
+                    let mut queue = VecDeque::from([(x, y, 0)]);
                     while let Some((x, y, d)) = queue.pop_front() {
                         if grid[y][x] == b'S' {
                             return d;
                         }
-                        if grid[y][x] == b'#' {
-                            continue;
-                        }
                         for (dx, dy) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
                             let (nx, ny) = (x.wrapping_add_signed(dx), y.wrapping_add_signed(dy));
-                            if visited.insert((nx, ny)) {
+                            if grid[y][x] != b'#' && visited.insert((nx, ny)) {
                                 queue.push_back((nx, ny, d + 1));
                             }
                         }
@@ -45,24 +41,37 @@ pub fn solve_first(input: &str) -> usize {
 
 pub fn solve_second(input: &str) -> usize {
     input
-        .split("\r\n\r\n")
+        .replace('\r', "")
+        .split("\n\n")
         .map(|region| {
             let grid =
                 region.lines().map(|line| line.bytes().collect::<Vec<_>>()).collect::<Vec<_>>();
 
-            let start_positions = grid
-                .iter()
-                .enumerate()
-                .flat_map(|(y, row)| {
-                    row.iter().enumerate().filter(|(_, v)| **v == b'@').map(move |(x, _)| (x, y))
-                })
-                .collect::<Vec<_>>();
+            // use max of distances from non-broadcast mode as A* heuristic
+            let mut simple_distance = vec![vec![None; grid[0].len()]; grid.len()];
+            for (x, y) in positions(&grid, b'S') {
+                simple_distance[y][x] = Some(0);
+                let mut visited = HashSet::from([(x, y)]);
+                let mut queue = VecDeque::from([(x, y, 0)]);
+                while let Some((x, y, d)) = queue.pop_front() {
+                    simple_distance[y][x] = Some(d);
+                    for (dx, dy) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
+                        let (nx, ny) = (x.wrapping_add_signed(dx), y.wrapping_add_signed(dy));
+                        if grid[y][x] != b'#' && visited.insert((nx, ny)) {
+                            queue.push_back((nx, ny, d + 1));
+                        }
+                    }
+                }
+            }
+            let heuristic = |positions: &[(usize, usize)]| {
+                positions.iter().map(|&(x, y)| simple_distance[y][x].unwrap()).max().unwrap()
+            };
 
-            let mut visited = HashSet::new();
-            visited.insert(start_positions.clone());
-            let mut queue = VecDeque::new();
-            queue.push_back((start_positions, 0));
-            while let Some((positions, d)) = queue.pop_front() {
+            let start_positions = positions(&grid, b'@').collect::<Vec<_>>();
+            let mut visited = HashSet::from([start_positions.clone()]);
+            let mut heap =
+                BinaryHeap::from([Reverse((heuristic(&start_positions), 0, start_positions))]);
+            while let Some(Reverse((_, d, positions))) = heap.pop() {
                 if positions.iter().all(|&(x, y)| grid[y][x] == b'S') {
                     return d;
                 }
@@ -75,11 +84,15 @@ pub fn solve_second(input: &str) -> usize {
                         })
                         .collect::<Vec<_>>();
                     if visited.insert(new_positions.clone()) {
-                        queue.push_back((new_positions, d + 1));
+                        heap.push(Reverse((
+                            heuristic(&new_positions) + d + 1,
+                            d + 1,
+                            new_positions,
+                        )));
                     }
                 }
             }
-            unreachable!("no path to shelter {:?}", visited.len())
+            unreachable!("no path to shelter")
         })
         .product()
 }
