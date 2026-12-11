@@ -1,6 +1,5 @@
-use std::cmp::{max, min};
-
 use itertools::Itertools;
+use std::cmp::{max, min};
 
 pub fn solve_first(input: &str) -> isize {
     input.lines().fold(2026, |acc, line| {
@@ -10,13 +9,11 @@ pub fn solve_first(input: &str) -> isize {
 
         if let Some(condition) = condition {
             if let Some(n) = condition.strip_prefix("< ") {
-                let n = n.parse::<isize>().unwrap();
-                if acc >= n {
+                if acc >= n.parse::<isize>().unwrap() {
                     return acc;
                 }
             } else if let Some(n) = condition.strip_prefix("> ") {
-                let n = n.parse::<isize>().unwrap();
-                if acc <= n {
+                if acc <= n.parse::<isize>().unwrap() {
                     return acc;
                 }
             } else {
@@ -25,11 +22,9 @@ pub fn solve_first(input: &str) -> isize {
         }
 
         if let Some(n) = instruction.strip_prefix("acc + ") {
-            let n = n.parse::<isize>().unwrap();
-            acc + n
+            acc + n.parse::<isize>().unwrap()
         } else if let Some(n) = instruction.strip_suffix(" - acc") {
-            let n = n.parse::<isize>().unwrap();
-            n - acc
+            n.parse::<isize>().unwrap() - acc
         } else {
             unreachable!()
         }
@@ -37,18 +32,10 @@ pub fn solve_first(input: &str) -> isize {
 }
 
 pub fn solve_second(input: &str) -> usize {
-    // TODO might have to switch to ranges
     input
         .lines()
         .rev()
         .fold(vec![2026..2027], |ranges, line| {
-            // eprintln!("{ranges:?}");
-            // let mut vec = set.iter().cloned().collect::<Vec<_>>();
-            // vec.sort();
-            // println!("{}: {line} {} {}", set.len(), vec.first().unwrap(), vec.last().unwrap());
-            // if vec.last().unwrap() - vec.first().unwrap() + 1 != vec.len() as isize {
-            //     println!("{vec:?}");
-            // }
             ranges
                 .into_iter()
                 .flat_map(|range| {
@@ -56,7 +43,6 @@ pub fn solve_second(input: &str) -> usize {
                     let (instruction, condition) = line.split_once(" if acc ").unzip();
                     let instruction = instruction.unwrap_or(line);
 
-                    let mut out = Vec::new();
                     let range_before_op = if let Some(n) = instruction.strip_prefix("acc + ") {
                         let n = n.parse::<isize>().unwrap();
                         (range.start - n)..(range.end - n)
@@ -67,22 +53,21 @@ pub fn solve_second(input: &str) -> usize {
                     } else {
                         unreachable!()
                     };
-                    if let Some(condition) = condition {
-                        if let Some(n) = condition.strip_prefix("< ") {
-                            let n = n.parse::<isize>().unwrap();
-                            out.push(max(range.start, n)..range.end);
-                            out.push(range_before_op.start..min(range_before_op.end, n));
-                        } else if let Some(n) = condition.strip_prefix("> ") {
-                            let n = n.parse::<isize>().unwrap();
-                            out.push(range.start..min(range.end, n + 1));
-                            out.push(max(range_before_op.start, n + 1)..range_before_op.end);
-                        } else {
-                            unreachable!()
-                        }
+                    if let Some(n) = condition.and_then(|x| x.strip_prefix("< ")) {
+                        let n = n.parse::<isize>().unwrap();
+                        [
+                            max(range.start, n)..range.end,
+                            range_before_op.start..min(range_before_op.end, n),
+                        ]
+                    } else if let Some(n) = condition.and_then(|x| x.strip_prefix("> ")) {
+                        let n = n.parse::<isize>().unwrap();
+                        [
+                            range.start..min(range.end, n + 1),
+                            max(range_before_op.start, n + 1)..range_before_op.end,
+                        ]
                     } else {
-                        out.push(range_before_op);
+                        [range_before_op, 0..0]
                     }
-                    out
                 })
                 .filter(|range| !range.is_empty())
                 .sorted_by_key(|range| range.start)
@@ -91,7 +76,7 @@ pub fn solve_second(input: &str) -> usize {
                 .collect()
         })
         .into_iter()
-        // TODO overlapping ranges
+        // this assumes no overlapping ranges which I'm not sure is always true
         .map(|range| range.len())
         .sum()
 }
