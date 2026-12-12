@@ -4,13 +4,8 @@ use std::{
     collections::{BinaryHeap, HashMap, HashSet, VecDeque},
 };
 
-const LEFT: usize = 0;
-const RIGHT: usize = 1;
-const TOP: usize = 2;
-const BOTTOM: usize = 3;
-
-const DIRECTIONS: [(usize, usize); 4] = [(0, 1), (2, 1), (1, 0), (1, 2)];
-const OPPOSITE_EDGE: [usize; 4] = [RIGHT, LEFT, BOTTOM, TOP];
+const OFFSETS: [(usize, usize); 4] = [(0, 1), (2, 1), (1, 0), (1, 2)];
+const OPPOSITE_EDGE: [usize; 4] = [1, 0, 3, 2];
 
 pub fn solve(input: &str) -> usize {
     let mut room_count = 0;
@@ -51,25 +46,25 @@ pub fn solve(input: &str) -> usize {
         lines.next();
     }
 
-    // DP table indexed with [recursion_depth][room_index][from_edge][to_edge]
-    // note that we assume that using the centered entry/exit is best for each edge,
-    // which is not true in general, but seems to be true for the example and input
-    let mut dp = vec![vec![vec![vec![usize::MAX; 4]; 4]; room_count]; 10];
+    // DP table indexed with [recursion_depth][room_index][from_edge][to_edge].
+    // Note that we assume that using the centered entry/exit is best for each edge,
+    // which is not true in general, but seems to be true for the example and input.
+    let mut dp = vec![vec![vec![vec![None; 4]; 4]; room_count]; 10];
 
     // seed depth=0 with BFS
     for (room_index, grid) in room_mundande.into_iter().enumerate() {
         let size = grid.len();
-        for start_i in 0..4 {
-            let start = ((size / 2) * DIRECTIONS[start_i].0, (size / 2) * DIRECTIONS[start_i].1);
-            for end_i in 0..4 {
-                let end = ((size / 2) * DIRECTIONS[end_i].0, (size / 2) * DIRECTIONS[end_i].1);
+        for start_edge in 0..4 {
+            let start = ((size / 2) * OFFSETS[start_edge].0, (size / 2) * OFFSETS[start_edge].1);
+            for end_edge in 0..4 {
+                let end = ((size / 2) * OFFSETS[end_edge].0, (size / 2) * OFFSETS[end_edge].1);
                 let mut queue = VecDeque::new();
                 queue.push_back((start, 0));
                 let mut visited = HashSet::new();
                 visited.insert(start);
                 while let Some(((x, y), distance)) = queue.pop_front() {
                     if (x, y) == end {
-                        dp[0][room_index][start_i][end_i] = distance;
+                        dp[0][room_index][start_edge][end_edge] = Some(distance);
                         break;
                     }
 
@@ -93,20 +88,20 @@ pub fn solve(input: &str) -> usize {
             let size = grid.len();
             for start_edge in 0..4 {
                 let start =
-                    ((size / 2) * DIRECTIONS[start_edge].0, (size / 2) * DIRECTIONS[start_edge].1);
+                    ((size / 2) * OFFSETS[start_edge].0, (size / 2) * OFFSETS[start_edge].1);
                 for end_edge in 0..4 {
-                    let end =
-                        ((size / 2) * DIRECTIONS[end_edge].0, (size / 2) * DIRECTIONS[end_edge].1);
+                    let end = ((size / 2) * OFFSETS[end_edge].0, (size / 2) * OFFSETS[end_edge].1);
                     let mut heap = BinaryHeap::new();
                     heap.push((Reverse(0), start, start_edge));
                     let mut visited = HashSet::new();
                     visited.insert((start, start_edge));
                     while let Some((distance, (x, y), enter_edge)) = heap.pop() {
                         if (x, y) == end
-                            && dp[depth - 1][grid[y][x]][enter_edge][end_edge] != usize::MAX
+                            && let Some(traverse_room) =
+                                dp[depth - 1][grid[y][x]][enter_edge][end_edge]
                         {
                             dp[depth][room_index][start_edge][end_edge] =
-                                distance.0 + dp[depth - 1][grid[y][x]][enter_edge][end_edge];
+                                Some(distance.0 + traverse_room);
                             break;
                         }
 
@@ -117,14 +112,11 @@ pub fn solve(input: &str) -> usize {
                             if nx < size
                                 && ny < size
                                 && visited.insert(((nx, ny), OPPOSITE_EDGE[edge]))
-                                && dp[depth - 1][grid[y][x]][enter_edge][edge] != usize::MAX
+                                && let Some(traverse_room) =
+                                    dp[depth - 1][grid[y][x]][enter_edge][edge]
                             {
                                 heap.push((
-                                    Reverse(
-                                        distance.0
-                                            + 1
-                                            + dp[depth - 1][grid[y][x]][enter_edge][edge],
-                                    ),
+                                    Reverse(distance.0 + 1 + traverse_room),
                                     (nx, ny),
                                     OPPOSITE_EDGE[edge],
                                 ));
@@ -136,7 +128,7 @@ pub fn solve(input: &str) -> usize {
         }
     }
 
-    dp[9][room_indices[&'T']][LEFT][RIGHT]
+    dp[9][room_indices[&'T']][0][1].unwrap()
 }
 
 #[test]
